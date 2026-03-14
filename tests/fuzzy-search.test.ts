@@ -12,7 +12,7 @@
 
 import { describe, test, expect } from "vitest";
 import { strict as assert } from "node:assert";
-import { tmpdir } from "node:os";
+import { tmpdir } from "../src/tmpdir.js";
 import { join } from "node:path";
 import { ContentStore } from "../src/store.js";
 

@@ -11,7 +11,8 @@ import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkdtempSync, rmSync, existsSync, unlinkSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { tmpdir, homedir } from "node:os";
+import { homedir } from "node:os";
+import { tmpdir } from "../../src/tmpdir.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const HOOKS_DIR = join(__dirname, "..", "..", "hooks", "vscode-copilot");

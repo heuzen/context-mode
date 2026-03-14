@@ -12,7 +12,7 @@ import type { Database as DatabaseInstance } from "better-sqlite3";
 import { loadDatabase, applyWALPragmas } from "./db-base.js";
 import type { PreparedStatement } from "./db-base.js";
 import { readFileSync, readdirSync, unlinkSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir } from "./tmpdir.js";
 import { join } from "node:path";
 
 // ─────────────────────────────────────────────────────────

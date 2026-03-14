@@ -14,3 +14,4 @@ gh-cli-cache/
 tasks/
 .playwright-mcp/
 context-mode-guidance-*/
+node-compile-cache/

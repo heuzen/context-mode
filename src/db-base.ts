@@ -10,7 +10,7 @@ import type DatabaseConstructor from "better-sqlite3";
 import type { Database as DatabaseInstance } from "better-sqlite3";
 import { createRequire } from "node:module";
 import { unlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir } from "./tmpdir.js";
 import { join } from "node:path";
 
 // ─────────────────────────────────────────────────────────

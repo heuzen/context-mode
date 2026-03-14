@@ -12,8 +12,14 @@
 
 import { ROUTING_BLOCK, READ_GUIDANCE, GREP_GUIDANCE, BASH_GUIDANCE } from "../routing-block.mjs";
 import { existsSync, mkdirSync, rmSync, openSync, closeSync, constants as fsConstants } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir as osTmpdir } from "node:os";
 import { resolve } from "node:path";
+
+/** Return /tmp on Linux/macOS to avoid polluted TMPDIR leaking into project root. */
+function tmpdir() {
+  if (process.platform !== "win32") return "/tmp";
+  return osTmpdir();
+}
 
 // Guidance throttle: show each advisory type at most once per session.
 // Hybrid approach:

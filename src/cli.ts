@@ -18,7 +18,8 @@ import { execSync } from "node:child_process";
 import { readFileSync, cpSync, accessSync, existsSync, readdirSync, rmSync, closeSync, openSync, constants } from "node:fs";
 import { request as httpsRequest } from "node:https";
 import { resolve, dirname, join } from "node:path";
-import { tmpdir, devNull } from "node:os";
+import { devNull } from "node:os";
+import { tmpdir } from "./tmpdir.js";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   detectRuntimes,

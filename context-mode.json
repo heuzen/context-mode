@@ -1,0 +1,17 @@
+{
+  "storage_dir": ".context-mode",
+  "default_topic": "general",
+  "topics": {
+    "docs": {
+      "description": "Documentation and markdown files",
+      "patterns": ["*.md", "docs/**", "mkdocs.yml"]
+    },
+    "code": {
+      "description": "Source code and configuration",
+      "patterns": ["src/**/*.ts", "*.ts", "*.mjs", "*.json"]
+    },
+    "general": {
+      "description": "Catch-all for unmatched content"
+    }
+  }
+}

@@ -6,10 +6,12 @@ import { createHash } from "node:crypto";
 import { existsSync, unlinkSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
+import { tmpdir } from "./tmpdir.js";
 import { z } from "zod";
 import { PolyglotExecutor } from "./executor.js";
 import { ContentStore, cleanupStaleDBs, type SearchResult, type IndexResult } from "./store.js";
+import { TopicStoreManager } from "./topic-store-manager.js";
 import {
   readBashPolicies,
   evaluateCommandDenyOnly,
@@ -49,6 +51,7 @@ const executor = new PolyglotExecutor({
 
 // Lazy singleton — no DB overhead unless index/search is used
 let _store: ContentStore | null = null;
+let _manager: TopicStoreManager | null = null;
 
 /**
  * Auto-index session events files written by SessionStart hook.
@@ -57,6 +60,9 @@ let _store: ContentStore | null = null;
  * so we glob-scan instead of computing a specific hash.
  * Files are consumed (deleted) after indexing to prevent double-indexing.
  * Called on every getStore() — readdirSync is sub-millisecond when no files match.
+ *
+ * Session events always go to the ephemeral store (Decision 4: Option B) —
+ * session data is transient by nature and should not pollute persistent topic DBs.
  */
 function maybeIndexSessionEvents(store: ContentStore): void {
   try {
@@ -73,10 +79,43 @@ function maybeIndexSessionEvents(store: ContentStore): void {
   } catch { /* best-effort — session continuity never blocks tools */ }
 }
 
-function getStore(): ContentStore {
-  if (!_store) _store = new ContentStore();
+function getManager(): TopicStoreManager {
+  if (!_manager) {
+    _manager = new TopicStoreManager(process.env.CLAUDE_PROJECT_DIR);
+  }
+  return _manager;
+}
+
+/**
+ * Get a ContentStore, optionally routed by topic or source.
+ * When persistent topics are configured, routes to the appropriate topic DB.
+ * Session events always use the ephemeral store regardless of topic config.
+ */
+function getStore(topic?: string, source?: string): ContentStore {
+  const mgr = getManager();
+  let store: ContentStore;
+  if (topic) {
+    store = mgr.getStore(topic);
+  } else if (source) {
+    store = mgr.getStoreForSource(source);
+  } else {
+    store = mgr.getStore();
+  }
+
+  // Session event indexing uses a separate ephemeral store to avoid
+  // polluting persistent topic DBs (Decision 4: Option B).
+  // In ephemeral mode, getStore() already returns the ephemeral store,
+  // so maybeIndexSessionEvents works the same either way.
+  if (!_store) {
+    if (mgr.persistent) {
+      _store = new ContentStore(); // ephemeral for session events only
+    } else {
+      _store = store; // in ephemeral mode, reuse the same store
+    }
+  }
   maybeIndexSessionEvents(_store);
-  return _store;
+
+  return store;
 }
 
 // ─────────────────────────────────────────────────────────
@@ -542,8 +581,9 @@ __cm_main().catch(e=>{console.error(e);process.exitCode=1});${background ? '\nse
 function indexStdout(
   stdout: string,
   source: string,
+  topic?: string,
 ): { content: Array<{ type: "text"; text: string }> } {
-  const store = getStore();
+  const store = getStore(topic, source);
   trackIndexed(Buffer.byteLength(stdout));
   const indexed = store.index({ content: stdout, source });
   return {
@@ -567,12 +607,13 @@ function intentSearch(
   intent: string,
   source: string,
   maxResults: number = 5,
+  topic?: string,
 ): string {
   const totalLines = stdout.split("\n").length;
   const totalBytes = Buffer.byteLength(stdout);
 
-  // Index into the PERSISTENT store so user can search() later
-  const persistent = getStore();
+  // Index into the topic-appropriate store so user can search() later
+  const persistent = getStore(topic, source);
   const indexed = persistent.indexPlainText(stdout, source);
 
   // Search the persistent store directly (porter → trigram → fuzzy)
@@ -789,9 +830,15 @@ server.registerTool(
         .describe(
           "Label for the indexed content (e.g., 'Context7: React useEffect', 'Skill: frontend-design')",
         ),
+      topic: z
+        .string()
+        .optional()
+        .describe(
+          "Topic DB to index into (from context-mode.json). Auto-resolved from source if omitted.",
+        ),
     }),
   },
-  async ({ content, path, source }) => {
+  async ({ content, path, source, topic }) => {
     if (!content && !path) {
       return trackResponse("ctx_index", {
         content: [
@@ -813,7 +860,7 @@ server.registerTool(
           trackIndexed(fs.readFileSync(path).byteLength);
         } catch { /* ignore — file read errors handled by store */ }
       }
-      const store = getStore();
+      const store = getStore(topic, source ?? path);
       const result = store.index({ content, path, source });
 
       return trackResponse("ctx_index", {
@@ -868,11 +915,16 @@ server.registerTool(
         .string()
         .optional()
         .describe("Filter to a specific indexed source (partial match)."),
+      topic: z
+        .string()
+        .optional()
+        .describe(
+          "Search a specific topic DB. Omit to search across all topics.",
+        ),
     }),
   },
   async (params) => {
     try {
-      const store = getStore();
       const raw = params as Record<string, unknown>;
 
       // Normalize: accept both query (string) and queries (array)
@@ -890,7 +942,7 @@ server.registerTool(
         });
       }
 
-      const { limit = 3, source } = params as { limit?: number; source?: string };
+      const { limit = 3, source, topic } = params as { limit?: number; source?: string; topic?: string };
 
       // Progressive throttling: track calls in time window
       const now = Date.now();
@@ -928,7 +980,18 @@ server.registerTool(
           continue;
         }
 
-        const results = store.searchWithFallback(q, effectiveLimit, source);
+        // Topic-aware search: specific topic → single store; no topic → cross-topic
+        const mgr = getManager();
+        let results: SearchResult[];
+        if (topic) {
+          const store = mgr.getStore(topic);
+          results = store.searchWithFallback(q, effectiveLimit, source);
+        } else if (mgr.persistent) {
+          results = mgr.searchWithFallbackAll(q, effectiveLimit, source);
+        } else {
+          const store = mgr.getStore();
+          results = store.searchWithFallback(q, effectiveLimit, source);
+        }
 
         if (results.length === 0) {
           sections.push(`## ${q}\nNo results found.`);
@@ -958,7 +1021,9 @@ server.registerTool(
       }
 
       if (output.trim().length === 0) {
-        const sources = store.listSources();
+        const mgr2 = getManager();
+        const fallbackStore = topic ? mgr2.getStore(topic) : mgr2.getStore();
+        const sources = fallbackStore.listSources();
         const sourceList = sources.length > 0
           ? `\nIndexed sources: ${sources.map((s) => `"${s.label}" (${s.chunkCount} sections)`).join(", ")}`
           : "";
@@ -1080,9 +1145,15 @@ server.registerTool(
         .describe(
           "Label for the indexed content (e.g., 'React useEffect docs', 'Supabase Auth API')",
         ),
+      topic: z
+        .string()
+        .optional()
+        .describe(
+          "Topic DB to store fetched content.",
+        ),
     }),
   },
-  async ({ url, source }) => {
+  async ({ url, source, topic }) => {
     // Generate a unique temp file path for the subprocess to write fetched content.
     // This bypasses the executor's 100KB stdout truncation — content goes file→handler directly.
     const outputPath = join(tmpdir(), `ctx-fetch-${Date.now()}-${Math.random().toString(36).slice(2)}.dat`);
@@ -1108,7 +1179,7 @@ server.registerTool(
       }
 
       // Parse content-type marker from stdout (content is in the temp file)
-      const store = getStore();
+      const store = getStore(topic, source ?? url);
       const header = (result.stdout || "").trim();
 
       // Read full content from temp file (bypasses smartTruncate)
@@ -1231,9 +1302,15 @@ server.registerTool(
         .optional()
         .default(60000)
         .describe("Max execution time in ms (default: 60s)"),
+      topic: z
+        .string()
+        .optional()
+        .describe(
+          "Topic DB for indexing batch output. Auto-resolved from labels if omitted.",
+        ),
     }),
   },
-  async ({ commands, queries, timeout }) => {
+  async ({ commands, queries, timeout, topic }) => {
     // Security: check each command against deny patterns
     for (const cmd of commands) {
       const denied = checkDenyPolicy(cmd.command, "batch_execute");
@@ -1302,11 +1379,11 @@ server.registerTool(
       trackIndexed(totalBytes);
 
       // Index into knowledge base — markdown heading chunking splits by # labels
-      const store = getStore();
       const source = `batch:${commands
         .map((c) => c.label)
         .join(",")
         .slice(0, 80)}`;
+      const store = getStore(topic, source);
       const indexed = store.index({ content: stdout, source });
 
       // Build section inventory — direct query by source_id (no FTS5 MATCH needed)
@@ -1488,6 +1565,37 @@ server.registerTool(
         lines.push("", `Without context-mode, **${kb(totalProcessed)}** of raw output would flood your context window. Instead, **${reductionPct}%** stayed in sandbox.`);
       }
     }
+
+    // ── Knowledge Base (persistent topics) ──
+    try {
+      const mgr = getManager();
+      if (mgr.persistent) {
+        const aggStats = mgr.getAggregatedStats();
+        const sizes = mgr.getTopicSizes();
+
+        if (aggStats.total.sources > 0 || Object.keys(sizes).length > 0) {
+          lines.push(
+            "",
+            `### Knowledge Base (persistent)`,
+            "",
+            `Storage: \`${aggStats.storageDir}\``,
+            "",
+            `| Topic | Sources | Chunks | DB Size |`,
+            `|-------|--------:|-------:|--------:|`,
+          );
+
+          for (const [name, stats] of Object.entries(aggStats.topics)) {
+            const size = sizes[name] ?? 0;
+            const sizeStr = size >= 1024 * 1024
+              ? `${(size / 1024 / 1024).toFixed(1)}MB`
+              : `${(size / 1024).toFixed(1)}KB`;
+            lines.push(`| ${name} | ${stats.sources} | ${stats.chunks} | ${sizeStr} |`);
+          }
+
+          lines.push(`| **Total** | **${aggStats.total.sources}** | **${aggStats.total.chunks}** | |`);
+        }
+      }
+    } catch { /* topic stats unavailable */ }
 
     // ── Session Continuity ──
     try {
@@ -1723,7 +1831,16 @@ async function main() {
   // Clean up own DB + backgrounded processes on shutdown
   const shutdown = () => {
     executor.cleanupBackgrounded();
-    if (_store) _store.cleanup();
+    // Persistent stores: close (keep files). Ephemeral: cleanup (delete files).
+    if (_manager) {
+      _manager.shutdown();
+    } else if (_store) {
+      _store.cleanup();
+    }
+    // Clean up ephemeral session store if separate from manager
+    if (_store && _manager?.persistent) {
+      try { _store.cleanup(); } catch { /* best-effort */ }
+    }
   };
   const gracefulShutdown = async () => {
     shutdown();

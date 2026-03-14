@@ -129,3 +129,20 @@ export const EventPriority = {
 } as const;
 
 export type EventPriorityLevel = (typeof EventPriority)[keyof typeof EventPriority];
+
+// ─────────────────────────────────────────────────────────
+// Topic store types
+// ─────────────────────────────────────────────────────────
+
+/** Search result with topic provenance for cross-topic queries. */
+export interface TopicSearchResult extends SearchResult {
+  topic: string;
+}
+
+/** Aggregated statistics across all topic stores. */
+export interface AggregatedStoreStats {
+  topics: Record<string, StoreStats>;
+  total: StoreStats;
+  persistent: boolean;
+  storageDir?: string;
+}

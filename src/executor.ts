@@ -1,7 +1,6 @@
 import { spawn, execSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { tmpdir } from "node:os";
 import {
   detectRuntimes,
   buildCommand,
@@ -9,6 +8,7 @@ import {
   type Language,
 } from "./runtime.js";
 import { smartTruncate } from "./truncate.js";
+import { tmpdir } from "./tmpdir.js";
 export type { ExecResult } from "./types.js";
 import type { ExecResult } from "./types.js";
 
@@ -124,8 +124,8 @@ export class PolyglotExecutor {
 
   #writeScript(tmpDir: string, code: string, language: Language): string {
     const extMap: Record<Language, string> = {
-      javascript: "js",
-      typescript: "ts",
+      javascript: "cjs",
+      typescript: "cts",
       python: "py",
       shell: "sh",
       ruby: "rb",
@@ -402,7 +402,7 @@ export class PolyglotExecutor {
     const env: Record<string, string> = {
       PATH: process.env.PATH ?? (isWin ? "" : "/usr/local/bin:/usr/bin:/bin"),
       HOME: realHome,
-      TMPDIR: tmpDir,
+      TMPDIR: tmpdir(),
       LANG: "en_US.UTF-8",
       PYTHONDONTWRITEBYTECODE: "1",
       PYTHONUNBUFFERED: "1",

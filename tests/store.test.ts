@@ -9,7 +9,7 @@ import { describe, test, expect } from "vitest";
 import { strict as assert } from "node:assert";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
-import { tmpdir } from "node:os";
+import { tmpdir } from "../src/tmpdir.js";
 import { fileURLToPath } from "node:url";
 import { ContentStore, cleanupStaleDBs } from "../src/store.js";
 

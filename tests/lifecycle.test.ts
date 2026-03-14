@@ -27,6 +27,7 @@ setInterval(() => {}, 1000);
   const child = spawn(TSX_PATH, [script], {
     cwd: process.cwd(),
     stdio: ["pipe", "pipe", "pipe"],
+    env: { ...process.env, TMPDIR: "/tmp" },
   });
   child.on("close", () => { try { unlinkSync(script); } catch {} });
   const ready = new Promise<void>((resolve) => {
